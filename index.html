@@ -94,9 +94,10 @@
     <label>Catégorie
       <select id="cat"></select>
     </label>
-    <div class="field" id="venue-wrap">Lieu
+    <div class="field" id="venue-wrap">Épreuves
       <span class="seg" id="venue">
-        <button type="button" data-v="out" aria-pressed="true">Plein air</button>
+        <button type="button" data-v="all" aria-pressed="true">Toutes</button>
+        <button type="button" data-v="out" aria-pressed="false">Plein air et route</button>
         <button type="button" data-v="in" aria-pressed="false">Salle</button>
       </span>
     </div>
@@ -132,7 +133,7 @@ const overall = toObjects(DATA.overall, DATA.overallFields);
 const byCategory = toObjects(DATA.byCategory, DATA.categoryFields);
 const season = String(DATA.lastSeason);
 
-const state = { tab: "top", sex: "F", cat: "", venue: "out", event: "", eventQuery: "", search: "" };
+const state = { tab: "top", sex: "F", cat: "", venue: "all", event: "", eventQuery: "", search: "" };
 const $ = id => document.getElementById(id);
 const collator = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
 const fold = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, "");
@@ -177,11 +178,15 @@ function compareEvents(a, b) {
   return collator.compare(a, b);
 }
 
-// Families in display order, each with its events sorted.
+// Families in display order, each with its events sorted: outdoor first, then indoor.
 function grouped(events) {
-  return FAMILIES.map(name => [name, events.filter(e => family(e) === name).sort(compareEvents)])
+  const order = (a, b) => isIndoor(a) - isIndoor(b) || compareEvents(a, b);
+  return FAMILIES.map(name => [name, events.filter(e => family(e) === name).sort(order)])
                  .filter(([, list]) => list.length);
 }
+
+// The venue filter: "all" shows indoor and outdoor events together.
+const inVenue = event => state.venue === "all" || isIndoor(event) === (state.venue === "in");
 
 // --- Data in scope -------------------------------------------------------
 
@@ -200,7 +205,7 @@ function fillCategories() {
 
 function pickEvent(event) {
   state.event = event;
-  state.venue = isIndoor(event) ? "in" : "out";
+  if (!inVenue(event)) state.venue = "all";
   state.eventQuery = "";
   // On a phone the list of events hides the ranking: fold it once chosen.
   if (window.innerWidth < 700) $("picker").open = false;
@@ -210,25 +215,24 @@ function pickEvent(event) {
 function renderPicker() {
   const events = [...new Set(scopeRows().map(r => r.event))];
   const query = fold(state.eventQuery);
-  // A search looks at every event, indoor and outdoor; otherwise the venue toggle filters.
+  // A search looks at every event; otherwise the venue filter applies.
   const shown = query
     ? events.filter(e => fold(e).includes(query) || fold(e.replace(INDOOR, " salle")).includes(query))
-    : events.filter(e => isIndoor(e) === (state.venue === "in"));
-  if (!events.includes(state.event)) {
-    // Default: the first event listed for this venue.
-    const sameVenue = grouped(events.filter(e => isIndoor(e) === (state.venue === "in")));
-    state.event = (sameVenue[0] || grouped(events)[0] || [null, [""]])[1][0];
+    : events.filter(inVenue);
+  if (!events.includes(state.event) || !inVenue(state.event)) {
+    // Default: the first event listed.
+    state.event = (grouped(events.filter(inVenue))[0] || grouped(events)[0] || [null, [""]])[1][0];
   }
   const nodes = grouped(shown).map(([name, list]) =>
     el("div", { class: "family" }, el("h3", {}, name), el("div", { class: "chips" }, ...list.map(event => {
       const chip = el("button", { type: "button", class: "chip", "aria-pressed": String(event === state.event),
                                   onclick: () => pickEvent(event) }, shortName(event));
-      if (query && isIndoor(event)) chip.append(" ", el("small", {}, "salle"));
+      if (state.venue !== "in" && isIndoor(event)) chip.append(" ", el("small", {}, "salle"));
       return chip;
     }))));
   $("families").replaceChildren(...(nodes.length ? nodes : [el("div", { class: "empty" }, "Aucune épreuve ne correspond.")]));
   $("picker-hint").textContent = query ? `· ${shown.length} résultat${shown.length > 1 ? "s" : ""} pour « ${state.eventQuery} »`
-                                       : `· ${shown.length} en ${state.venue === "in" ? "salle" : "plein air"} · affichée : ${eventLabel(state.event)}`;
+                                       : `· ${shown.length}${{ all: " (plein air, route et salle)", out: " en plein air et sur route", in: " en salle" }[state.venue]} · affichée : ${eventLabel(state.event)}`;
   if (query) $("picker").open = true;
 }
 
@@ -298,7 +302,7 @@ function readHash() {
   if (["top", "new", "ath"].includes(tab)) state.tab = tab;
   if (sex === "F" || sex === "M") state.sex = sex;
   if (cat === "" || CAT_LABEL[cat]) state.cat = cat;
-  if (state.tab === "top" && last) { state.event = last; state.venue = isIndoor(last) ? "in" : "out"; }
+  if (state.tab === "top" && last) { state.event = last; state.venue = "all"; }
   if (state.tab === "ath") state.search = last;
 }
 
@@ -337,7 +341,7 @@ $("tab-top").onclick = () => { state.tab = "top"; render(); };
 $("tab-new").onclick = () => { state.tab = "new"; render(); };
 $("tab-ath").onclick = () => { state.tab = "ath"; render(); $("search").focus(); };
 for (const b of $("sex").children) b.onclick = () => { state.sex = b.dataset.v; render(); };
-for (const b of $("venue").children) b.onclick = () => { state.venue = b.dataset.v; state.eventQuery = ""; state.event = ""; render(); };
+for (const b of $("venue").children) b.onclick = () => { state.venue = b.dataset.v; state.eventQuery = ""; render(); };
 $("cat").onchange = e => { state.cat = e.target.value; render(); };
 $("event-search").oninput = e => { state.eventQuery = e.target.value; render(); };
 $("event-search").onkeydown = e => {
